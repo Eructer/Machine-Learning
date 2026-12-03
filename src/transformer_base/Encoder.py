@@ -36,21 +36,22 @@ class Encoder:
         self._cache = []
 
     def forward(self, x: np.ndarray):
-        out, attn = self._multi_head_attention(x)
+        att_out, att_weight = self._multi_head_attention(x)
 
-        self.cache_input = x
-        self.cache_mha_weights = attn
+        concat = att_out + x
 
         # Residual connection
-        l1_out = self.ln1(out + x)
+        l1_out = self.ln1(concat)
 
-        ff_out = self.ffn.forward(out)
+        ff_out = self.ffn.forward(l1_out)
 
         l2_out = self.ln2(ff_out + l1_out)
 
         self._cache.append(
             {
-                "att_out" : out,
+                "att_out" : att_out,
+                "weights" : att_weight,
+                "concat" : concat,
                 "l1_out" : l1_out,
                 "ff_out" : ff_out,
                 "l2_out" : l2_out,
@@ -61,19 +62,55 @@ class Encoder:
         return l2_out
 
     def backward(self, gradient, learning_rate):
-        d_residual = self.ln2.backward(gradient.astype(numpy.float32), learning_rate)
+        """"""
+        # Get cached data
+        c = self._cache.pop()
+        x, weights, concat = c["input"], c["weights"], c["concat"]
+        q, k, v = c["q"], c["k"], c["v"]
+        seq_len = x.shape[0]
+        h, dk = self.num_heads, self.d_k
 
-        d_att = d_residual.astype(numpy.float32)
+        # LN2 and residual
+        d_ln2_out = self.ln2.backward(gradient, learning_rate)
+        d_ffn_in = self.ffn.backward(d_ln2_out, learning_rate)
+        d_l1_out = d_ln2_out + d_ffn_in            # both uses of l1_out
 
-        d_ffn = d_residual.astype(numpy.float32)
+        # LN1 and residual
+        d_ln1_out = self.ln1.backward(d_l1_out, learning_rate)
+        d_mha_out = d_ln1_out
+        d_x_res = d_ln1_out
 
-        d_ffn = self.ffn.layers[1].backward(d_ffn, None, learning_rate)
+        # Output projection
+        d_concat = d_mha_out @ self.w_o.T
+        dW_o = concat.T @ d_mha_out
+        d_head_out = d_concat.reshape(seq_len, h, dk).transpose(1, 0, 2)
 
-        d_ffn = self.ffn.layers[0].backward(d_ffn, None, learning_rate)
+        # O = A V
+        dA = np.matmul(d_head_out, v.transpose(0, 2, 1))
+        dV = np.matmul(weights.transpose(0, 2, 1), d_head_out)
 
-        d_att = self.ln1.backward(d_att, learning_rate)
+        # Softmax, then the 1/sqrt(dk) scale
+        dS = weights * (dA - np.sum(dA * weights, axis=-1, keepdims=True))
+        dS /= np.sqrt(dk)
 
-        gradient = 
+        # S = Q K^T
+        dQ = np.matmul(dS, k)
+        dK = np.matmul(dS.transpose(0, 2, 1), q)
+
+        # Merge heads
+        merge = lambda t: t.transpose(1, 0, 2).reshape(seq_len, h * dk)
+        dQf, dKf, dVf = merge(dQ), merge(dK), merge(dV)
+
+        # Input gradient (before weights change)
+        d_x = dQf @ self.w_q.T + dKf @ self.w_k.T + dVf @ self.w_v.T + d_x_res
+
+        # Updates
+        self.w_o -= learning_rate * dW_o
+        self.w_q -= learning_rate * (x.T @ dQf)
+        self.w_k -= learning_rate * (x.T @ dKf)
+        self.w_v -= learning_rate * (x.T @ dVf)
+
+        return d_x
 
 
     def _multi_head_attention(
@@ -107,8 +144,6 @@ class Encoder:
 
         return output, weights
 
-    
-
     def _split(self, t: np.ndarray, seq_leng: int, num_heads: int, d_k: int) -> np.ndarray:
         return t.reshape(sequence_len, num_heads, d_k).transpose(1, 0, 2)
 
@@ -116,4 +151,3 @@ class Encoder:
         m = np.max(x, axis=axis, keepdims=True)
         e = np.exp(x - m)
         return e / e.sum(axis=axis, keepdims=True)
-    
