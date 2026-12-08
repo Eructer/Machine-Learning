@@ -66,7 +66,7 @@ class Encoder:
         # Get cached data
         c = self._cache.pop()
         x, weights, concat = c["input"], c["weights"], c["concat"]
-        q, k, v = c["q"], c["k"], c["v"]
+        q, k, v = self.w_q, self.w_k, self.w_v
         seq_len = x.shape[0]
         h, dk = self.num_heads, self.d_k
 
