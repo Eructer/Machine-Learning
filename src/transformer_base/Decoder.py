@@ -31,9 +31,9 @@ class Decoder:
         self.m[np.triu_indices(d_model, k = 1)] = -np.inf
 
         # Setup fnn
-        fnn = Network()
-        net.add_layer(Layer(d_model, d_model * 4, activation="lrelu"))
-        net.add_layer(Layer(d_model * 4, d_model, activation="lrelu"))
+        self.fnn = Network()
+        fnn.add_layer(Layer(d_model, d_model * 4, activation="lrelu"))
+        fnn.add_layer(Layer(d_model * 4, d_model, activation="lrelu"))
 
         # Layer norm
         self.ln1 = LayerNorm(d_model)
@@ -72,7 +72,7 @@ class Decoder:
                 "mask_out" : mask_out,
                 "mask_weights" : mask_weight,
                 "mask_concat" : mask_concat,
-                "att_out" : out,
+                "mask_att_out" : out,
                 "weights" : attn,
                 "concat" : concat,
                 "l1_out" : l1_out,
@@ -95,9 +95,9 @@ class Decoder:
         # Get cached data
         c = self._cache.pop()
         ## Not mask components
-        x, weights, concat = c["input"], c["weights"], c["concat"]
+        x, weights, concat = c["input"], c["att_weights"], c["att_concat"]
         ## Mask components
-        mask_weights, mask_concatk = c["mask_weights"], c["mask_concat"]
+        mask_weights, mask_concat = c["mask_weights"], c["mask_concat"]
         ## Q, K, V
         q, k, v = self.w_q, self.w_k, self.w_v
         seq_len = x.shape[0]
@@ -142,16 +142,42 @@ class Decoder:
 
         self.w_o -= learning_rate * dW_o
         self.w_q -= learning_rate * (x.T @ dQf)
+
+        # Masked Multi-head attenion
+        d_ln1_out = self.ln1.backward(gradient, learning_rate)
+        d_m_mha_out = d_ln1_out
+        d_m_x_res = d_ln1_out
+
+        d_m_concat = d_m_mha_out @ self.m_w_o.T
+        d_m_W_o = concat.T @ d_m_mha_out
+        d_m_head_out = d_m_concat.reshape(seq_len, h, dk).transpose(1, 0, 2)
+
+        d_m_A = np.matmul(d_m_head_out, v.transpose(0, 2, 1))
+        d_m_V = np.matmul(weights.transpose(0, 2, 1), d_m_head_out)
+
+        d_m_S = weights * (dA - np.sum(d_m_A * weights, axis = -1, keepdims = True))
+        d_m_S /= np.sqrt(dk)
+
+        d_m_Q = np.matmul(d_m_S, k)
+        d_m_K = np.matmul(d_m_S.transpose(1, 0, 2), q)
+
+        m_merge = lambda t: t.transpose(1, 0, 2).reshape(seq_len, h * dk)
+
+        d_m_Qf, d_m_Kf, d_m_Vf = merge(d_m_Q), merge(d_m_K), merge(d_m_V)
+
+        d_m_x = d_m_Qf @ self.m_w_q.T + dKf @ self.m_w_k.T + dVf @ self.m_w_v.T + d_m_x_res
+
+        self.w_o -= learning_rate * dW_o
+        self.w_q -= learning_rate * (x.T @ dQf)
         self.w_k -= learning_rate * (x.T @ dKf)
         self.w_v -= learning_rate * (x.T @ dVf)
 
-        # Masked Multi-head attenion
 
         return d_x
 
     def _multi_head_attention(self, x: np.ndarray, enc_k: np.ndarray = None, enc_v: np.ndarray = None) -> tuple[np.ndarray, np.ndarray]:
         seq_leng, dim_model = x.shape
-        d_k = w_q.shape[1] // num_heads
+        d_k = self.d_k
 
         # Get Query, Keys, and Values values
         # Matrix multiplication of input with q, k, v weight matrices
@@ -210,8 +236,8 @@ class Decoder:
 
         return output, weights
 
-    def _split(self, t: np.ndarray, seq_leng: int, num_heads: int, d_k: int) -> np.ndarray:
-        return t.reshape(sequence_len, num_heads, d_k).transpose(1, 0, 2)
+    def _split(self, t: np.ndarray, seq_len: int, num_heads: int, d_k: int) -> np.ndarray:
+        return t.reshape(seq_len, num_heads, d_k).transpose(1, 0, 2)
 
     def _softmax(self, x: np.ndarray, axis: int = -1) -> np.ndarray:
         m = np.max(x, axis=axis, keepdims=True)

@@ -24,9 +24,9 @@ class Encoder:
         self.w_o = rng.normal(size=(d_model, num_heads * d_k)) * 0.5
 
         # Setup fnn
-        fnn = Network()
-        net.add_layer(Layer(d_model, d_model * 4, activation="lrelu"))
-        net.add_layer(Layer(d_model * 4, d_model, activation="lrelu"))
+        self.fnn = Network()
+        fnn.add_layer(Layer(d_model, d_model * 4, activation="lrelu"))
+        fnn.add_layer(Layer(d_model * 4, d_model, activation="lrelu"))
 
         # Layer norm
         self.ln1 = LayerNorm(d_model)
@@ -118,7 +118,7 @@ class Encoder:
         x: np.ndarray,
         ) -> tuple[np.ndarray, np.ndarray]:
         seq_leng, dim_model = x.shape
-        d_k = w_q.shape[1] // num_heads
+        d_k = self.d_k
 
         # Get Query, Keys, and Values values
         # Matrix multiplication of input with q, k, v weight matrices
@@ -144,8 +144,8 @@ class Encoder:
 
         return output, weights
 
-    def _split(self, t: np.ndarray, seq_leng: int, num_heads: int, d_k: int) -> np.ndarray:
-        return t.reshape(sequence_len, num_heads, d_k).transpose(1, 0, 2)
+    def _split(self, t: np.ndarray, seq_len: int, num_heads: int, d_k: int) -> np.ndarray:
+        return t.reshape(seq_len, num_heads, d_k).transpose(1, 0, 2)
 
     def _softmax(self, x: np.ndarray, axis: int = -1) -> np.ndarray:
         m = np.max(x, axis=axis, keepdims=True)
