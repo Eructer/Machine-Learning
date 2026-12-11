@@ -57,7 +57,7 @@ class Network:
         """Return the most likely class index for each sample (classification)."""
         return numpy.argmax(self.predict(input_data), axis=1)
 
-    def backward(self, grad, learning_rate: float, clip_value: float = 1.0) -> None:
+    def backward(self, grad, learning_rate: float, clip_value: float = 1.0):
         """
         Backpropagate the loss gradient and update every layer with Adam.
 
@@ -68,6 +68,10 @@ class Network:
                 (output - y_one_hot for softmax + cross-entropy)
             learning_rate : float
             clip_value : float
+
+        Returns
+        -------
+            numpy.ndarray : Gradient w.r.t. the network input
         """
         for layer in reversed(self.layers):
             # Gradients are computed with the pre-update weights
@@ -75,6 +79,8 @@ class Network:
             dW = numpy.clip(dW, -clip_value, clip_value)
             dB = numpy.clip(dB, -clip_value, clip_value)
             self._adam_update(layer, dW, dB, learning_rate)
+        # Gradient w.r.t. the network input, so this network can sit inside a larger model
+        return grad
 
     def train(
         self,

@@ -1,23 +1,24 @@
 import numpy
 import time
 import re
+import os
 import math
 import json
 
-from net_base import Layer, Network
+from ..net_base import Layer, Network
 
 class Embeddings:
     def __init__(self):
         pass
 
-    def to_one_hot(word, word_to_index, vocab_size):
+    def to_one_hot(self, word, word_to_index, vocab_size):
         vector = numpy.zeros(vocab_size)
 
         vector[word_to_index[word]] = 1
 
         return vector
 
-    def generate_skipgram_pairs(tokens: list, window_size: int = 2):
+    def generate_skipgram_pairs(self, tokens: list, window_size: int = 2):
     
         pairs = []
 
@@ -32,6 +33,7 @@ class Embeddings:
         return pairs
 
     def fit(
+        self,
         data_path: str,
         save_model: bool = False,
         save_dst: str = "src/word2vec/model",
@@ -125,19 +127,17 @@ class Embeddings:
 
         if save_model:
 
-            status = net.save_model(
-                file_name=file_name,
-                destination=destination,
-            )
-            word_to_index_save_path = f"{destination}/{file_name}_word-to-index.json"
+            os.makedirs(save_dst, exist_ok=True)
+
+            # Network.save raises on failure
+            net.save(file_name=save_name, destination=save_dst)
+
+            word_to_index_save_path = os.path.join(save_dst, f"{save_name}_word-to-index.json")
             with open(word_to_index_save_path, "w") as file:
                 json.dump(word_to_index, file, indent=4)
 
-            index_to_word_save_path = f"{destination}/{file_name}_index-to-word.json"
+            index_to_word_save_path = os.path.join(save_dst, f"{save_name}_index-to-word.json")
             with open(index_to_word_save_path, "w") as file:
                 json.dump(index_to_word, file, indent=4)
 
-            if status:
-                print(f"Model saved")
-            else:
-                print(f"Error saving model")
+            print(f"Model saved to {save_dst}")

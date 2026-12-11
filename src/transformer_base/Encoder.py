@@ -1,12 +1,20 @@
 import numpy as np
-import json
 
-from ..net_base import Layer
-from ..net_base import Network
+from .Attention import MultiHeadAttention
+from .FeedForward import FeedForward
 from .LNorm import LayerNorm
+from .Params import collect_params
+
 
 class Encoder:
-    def __init__(self, num_heads: int, d_model: int):
+    """
+    One encoder block: self-attention -> add & norm -> feed-forward -> add & norm.
+
+    Works on batches of shape (batch, seq, d_model). Call backward() once after
+    each forward() (activations are cached from the most recent forward pass only).
+    """
+
+    def __init__(self, num_heads: int, d_model: int, rng: np.random.Generator = None):
         """
 
         num_heads (int): Number of heads in multi attention
@@ -14,140 +22,44 @@ class Encoder:
 
         """
         self.num_heads = num_heads
-        self.d_k = d_model // self.num_heads
+        self.d_model = d_model
 
-        # Initialize weight matrices
-        rng = np.random.default_rng(0)
-        self.w_q = rng.normal(size=(d_model, num_heads * d_k)) * 0.5
-        self.w_k = rng.normal(size=(d_model, num_heads * d_k)) * 0.5
-        self.w_v = rng.normal(size=(d_model, num_heads * d_k)) * 0.5
-        self.w_o = rng.normal(size=(d_model, num_heads * d_k)) * 0.5
+        self.attention = MultiHeadAttention(num_heads, d_model, rng)
 
-        # Setup fnn
-        self.fnn = Network()
-        fnn.add_layer(Layer(d_model, d_model * 4, activation="lrelu"))
-        fnn.add_layer(Layer(d_model * 4, d_model, activation="lrelu"))
+        self.ffn = FeedForward(d_model)
 
         # Layer norm
         self.ln1 = LayerNorm(d_model)
         self.ln2 = LayerNorm(d_model)
 
-        # Cache
-        self._cache = []
+    def forward(self, x: np.ndarray, mask: np.ndarray = None) -> np.ndarray:
+        """
+        x    : (batch, seq, d_model)
+        mask : optional attention mask, e.g. MultiHeadAttention.padding_mask(src_ids, pad_id)
+        """
+        att_out = self.attention.forward(x, mask=mask)
 
-    def forward(self, x: np.ndarray):
-        att_out, att_weight = self._multi_head_attention(x)
-
-        concat = att_out + x
-
-        # Residual connection
-        l1_out = self.ln1(concat)
+        # Residual connection + norm
+        l1_out = self.ln1.forward(x + att_out)
 
         ff_out = self.ffn.forward(l1_out)
 
-        l2_out = self.ln2(ff_out + l1_out)
+        return self.ln2.forward(l1_out + ff_out)
 
-        self._cache.append(
-            {
-                "att_out" : att_out,
-                "weights" : att_weight,
-                "concat" : concat,
-                "l1_out" : l1_out,
-                "ff_out" : ff_out,
-                "l2_out" : l2_out,
-                "input" : x
-            }
+    def backward(self, gradient: np.ndarray, learning_rate: float) -> np.ndarray:
+        """Returns the gradient w.r.t. the block input."""
+        # LN2 and residual: l1_out feeds both the FFN and the residual
+        d_sum2 = self.ln2.backward(gradient, learning_rate)
+        d_l1_out = d_sum2 + self.ffn.backward(d_sum2, learning_rate)
+
+        # LN1 and residual: x feeds both attention and the residual
+        d_sum1 = self.ln1.backward(d_l1_out, learning_rate)
+        d_x_q, d_x_kv = self.attention.backward(d_sum1, learning_rate)
+
+        return d_sum1 + d_x_q + d_x_kv
+
+    def params(self) -> dict:
+        """Live references to every trainable array, keyed by name."""
+        return collect_params(
+            attention=self.attention, ln1=self.ln1, ln2=self.ln2, ffn=self.ffn,
         )
-
-        return l2_out
-
-    def backward(self, gradient, learning_rate):
-        """"""
-        # Get cached data
-        c = self._cache.pop()
-        x, weights, concat = c["input"], c["weights"], c["concat"]
-        q, k, v = self.w_q, self.w_k, self.w_v
-        seq_len = x.shape[0]
-        h, dk = self.num_heads, self.d_k
-
-        # LN2 and residual
-        d_ln2_out = self.ln2.backward(gradient, learning_rate)
-        d_ffn_in = self.ffn.backward(d_ln2_out, learning_rate)
-        d_l1_out = d_ln2_out + d_ffn_in            # both uses of l1_out
-
-        # LN1 and residual
-        d_ln1_out = self.ln1.backward(d_l1_out, learning_rate)
-        d_mha_out = d_ln1_out
-        d_x_res = d_ln1_out
-
-        # Output projection
-        d_concat = d_mha_out @ self.w_o.T
-        dW_o = concat.T @ d_mha_out
-        d_head_out = d_concat.reshape(seq_len, h, dk).transpose(1, 0, 2)
-
-        # O = A V
-        dA = np.matmul(d_head_out, v.transpose(0, 2, 1))
-        dV = np.matmul(weights.transpose(0, 2, 1), d_head_out)
-
-        # Softmax, then the 1/sqrt(dk) scale
-        dS = weights * (dA - np.sum(dA * weights, axis=-1, keepdims=True))
-        dS /= np.sqrt(dk)
-
-        # S = Q K^T
-        dQ = np.matmul(dS, k)
-        dK = np.matmul(dS.transpose(0, 2, 1), q)
-
-        # Merge heads
-        merge = lambda t: t.transpose(1, 0, 2).reshape(seq_len, h * dk)
-        dQf, dKf, dVf = merge(dQ), merge(dK), merge(dV)
-
-        # Input gradient (before weights change)
-        d_x = dQf @ self.w_q.T + dKf @ self.w_k.T + dVf @ self.w_v.T + d_x_res
-
-        # Updates
-        self.w_o -= learning_rate * dW_o
-        self.w_q -= learning_rate * (x.T @ dQf)
-        self.w_k -= learning_rate * (x.T @ dKf)
-        self.w_v -= learning_rate * (x.T @ dVf)
-
-        return d_x
-
-
-    def _multi_head_attention(
-        self,
-        x: np.ndarray,
-        ) -> tuple[np.ndarray, np.ndarray]:
-        seq_leng, dim_model = x.shape
-        d_k = self.d_k
-
-        # Get Query, Keys, and Values values
-        # Matrix multiplication of input with q, k, v weight matrices
-        q = x @ self.w_q
-        k = x @ self.w_k
-        v = x @ self.w_v
-
-        # Split
-        q, k, v = self._split(q, seq_leng, self.num_heads, d_k), self._split(k, seq_leng, self.num_heads, d_k), self._split(v, seq_leng, self.num_heads, d_k)
-
-        # Attention scores (Scaled dot product)
-        # Matrix multiplication of query and key transposed
-        # Divided by sqrt of d_k (keys dim)
-        scores = np.matmul(q, np.swapaxes(k, -1, -2)) / np.sqrt(d_k)
-        # Softmax of raw scores
-        weights = self._softmax(scores, axis=-1)
-
-        head_out = np.matmul(weights, v)
-
-        # Concat the outputs together
-        concat = head_out.transpose(1, 0, 2).reshape(seq_leng, self.num_heads * d_k)
-        output = concat @ self.w_o
-
-        return output, weights
-
-    def _split(self, t: np.ndarray, seq_len: int, num_heads: int, d_k: int) -> np.ndarray:
-        return t.reshape(seq_len, num_heads, d_k).transpose(1, 0, 2)
-
-    def _softmax(self, x: np.ndarray, axis: int = -1) -> np.ndarray:
-        m = np.max(x, axis=axis, keepdims=True)
-        e = np.exp(x - m)
-        return e / e.sum(axis=axis, keepdims=True)
