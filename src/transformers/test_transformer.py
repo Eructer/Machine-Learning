@@ -1,6 +1,6 @@
 """Numerical gradient checks and batching/padding checks for the transformer.
 
-Run from the folder that contains src/:   python3 -m src.test_transformer
+Run from the folder that contains src/:   python3 -m src.transformers.test_transformer
 """
 import json
 import os
@@ -8,8 +8,8 @@ import tempfile
 
 import numpy as np
 
-from src.transformer import Transformer, TransformerConfig
-from src.transformer_base import (
+from src.transformers.transformer import Transformer, TransformerConfig
+from src.transformers.transformer_base import (
     Decoder,
     Encoder,
     FeedForward,
@@ -173,8 +173,8 @@ with tempfile.TemporaryDirectory() as d:
 print("  ok   save/load reproduces the same outputs")
 
 print("Tokenizers: byte-level BPE keeps code exactly")
-from src.preprocessing import ByteBPETokenizer, Seq2SeqDataset, Vocab
-from src.preprocessing.Tokenizer import tokenizer_from_dict
+from src.transformers.preprocessing import ByteBPETokenizer, Seq2SeqDataset, Vocab
+from src.transformers.preprocessing.Tokenizer import tokenizer_from_dict
 
 sample_code = (
     'def add(a, b):\n    """Return the sum."""\n    total = a + b\n'
@@ -204,7 +204,7 @@ with tempfile.TemporaryDirectory() as d:
 print("  ok   newlines and indentation survive the dataset")
 
 print("Code evaluation: the sandboxed runner classifies programs correctly")
-from src.evaluate_code import run_tests
+from src.transformers.evaluate_code import run_tests
 
 add_tests = {"name": "add", "cases": [[[2, 3], 5], [[-1, 1], 0]]}
 add_head = 'def add(a, b):\n    """Add."""\n'
@@ -227,7 +227,7 @@ print("  ok   pass / wrong / syntax / runtime / missing function / timeout, type
 print("Code tasks: every generated reference body passes its own tests")
 import random
 import importlib.util
-spec = importlib.util.spec_from_file_location("generate_code_tasks", os.path.join(os.path.dirname(__file__), "data", "generate_code_tasks.py"))
+spec = importlib.util.spec_from_file_location("generate_code_tasks", os.path.join(os.path.dirname(__file__), "..", "data", "generate_code_tasks.py"))
 gen = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gen)
 gen_rng = random.Random(1)

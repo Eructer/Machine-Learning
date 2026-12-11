@@ -2,8 +2,8 @@
 
 Run from the folder that contains src/:
 
-    python3 -m src.generate --model src/models/stories --prompt "mara had a red key . one day mara lost the key near the barn ."
-    python3 -m src.generate --model src/models/stories --prompt "..." --temperature 1.0 --num-samples 5
+    python3 -m src.transformers.generate --model src/models/stories --prompt "mara had a red key . one day mara lost the key near the barn ."
+    python3 -m src.transformers.generate --model src/models/stories --prompt "..." --temperature 1.0 --num-samples 5
 
 --model is the prefix used by train.py's --out (it loads <prefix>.npz,
 <prefix>_src_vocab.json and <prefix>_tgt_vocab.json).

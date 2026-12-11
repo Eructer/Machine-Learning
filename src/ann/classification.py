@@ -1,6 +1,6 @@
 import numpy as np
 from pathlib import Path
-from .base import Layer, Network
+from .net_base import Layer, Network
 
 
 # price | quality (1-5) | life (days) | Buy (1 or 0)

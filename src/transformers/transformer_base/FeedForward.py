@@ -1,6 +1,6 @@
 import numpy as np
 
-from ..net_base import Layer, Network
+from ...ann.net_base import Layer, Network
 
 
 class FeedForward:

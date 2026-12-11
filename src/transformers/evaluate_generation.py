@@ -4,7 +4,7 @@ Exact match can't be used when several continuations are correct, so each
 prompt in the evaluation file comes with the complete list of valid ones
 (see data/generate_varied_stories.py). Run from the folder that contains src/:
 
-    python3 -m src.evaluate_generation --model src/models/varied_bpe --eval src/data/varied_eval_unseen.jsonl
+    python3 -m src.transformers.evaluate_generation --model src/models/varied_bpe --eval src/data/varied_eval_unseen.jsonl
 
 Reported for greedy decoding (temperature 0) and for sampling:
   valid        share of generated continuations that are in the valid list

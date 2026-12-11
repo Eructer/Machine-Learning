@@ -2,7 +2,7 @@
 
 Run from the folder that contains src/:
 
-    python3 -m src.evaluate_code --model src/models/code_bpe --eval src/data/code_eval_unseen.jsonl
+    python3 -m src.transformers.evaluate_code --model src/models/code_bpe --eval src/data/code_eval_unseen.jsonl
 
 For each prompt (a signature + docstring) the model writes a function body.
 The prompt and body are joined and executed in a separate Python process

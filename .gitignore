@@ -6,6 +6,8 @@ __pycache__/
 # C extensions
 *.so
 
+*.ctx.md
+
 # Distribution / packaging
 .Python
 build/

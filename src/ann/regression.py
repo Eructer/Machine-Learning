@@ -1,6 +1,6 @@
 import numpy as np
 
-from .base import Layer, Network
+from .net_base import Layer, Network
 
 def split(X, y, train_fraction=0.8):
     idx = np.random.permutation(len(X))

@@ -2,12 +2,12 @@
 
 Run from the folder that contains src/:
 
-    python3 -m src.train --data src/data/pairs.tsv --epochs 10 --out src/models/seq2seq
+    python3 -m src.transformers.train --data src/data/pairs.tsv --epochs 10 --out src/models/seq2seq
 
 Note: the "exact match" column compares against ONE reference continuation, so it
 is only meaningful when each prompt has a single correct answer (pairs.tsv,
 stories_pairs.tsv). For data with many valid continuations (varied_stories_pairs.tsv)
-use `python3 -m src.evaluate_generation` instead.
+use `python3 -m src.transformers.evaluate_generation` instead.
 
 The model (transformer.py), the data handling (preprocessing/) and this
 training loop are independent: change the model's shape with the flags below
